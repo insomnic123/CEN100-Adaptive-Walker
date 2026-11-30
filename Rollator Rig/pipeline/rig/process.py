@@ -47,11 +47,13 @@ def _unit(a):
     return _mul(a, 1 / n) if n > 1e-12 else a
 
 
+# mean of a list of vectors
 def _mean_vec(vs):
     n = max(1, len(vs))
     return [sum(v[i] for v in vs) / n for i in range(3)]
 
 
+# centred moving average over n samples, using a running sum (prefix sums)
 def _moving_avg(xs, n):
     if n <= 1:
         return list(xs)
@@ -255,6 +257,7 @@ def process(run_dir: Path) -> dict:
         t = [x - t[k] + sync_at for x in t]
         how = "sync jolt only"
 
+    # ---- standstill (1.0-4.5 s): gravity direction, gyro bias and noise at rest
     still = [i for i, x in enumerate(t) if STANDSTILL[0] <= x <= STANDSTILL[1]]
     if len(still) < 100:
         raise ProcessError("the sensor log doesn't cover the standstill at the start of the run "
@@ -335,6 +338,7 @@ def process(run_dir: Path) -> dict:
     x = [r - h for r, h in zip(rate, hp)]
     still_rms = math.sqrt(sum(x[i] ** 2 for i in still) / len(still))
     min_rms = max(0.6, 3 * still_rms)                                  # the rhythm test does the real work
+    # score 1 s windows, keep runs of >= 3 good ones (one bad window allowed), merge runs <= 1.5 s apart
     wins = [wv for wv in rhythm_windows(t, x) if sync_at + 1.0 < wv[0] and wv[1] < run_end + 0.5]
     ok = [wv[2] >= 0.2 and wv[3] >= min_rms for wv in wins]
     runs_, cur, gap = [], [], 0
@@ -380,6 +384,7 @@ def process(run_dir: Path) -> dict:
         clusters.append(cur)
 
     wheel_t, wheel_s = wheel_distance(d, shift, offset, truth)
+    # classify each cluster by its size against the sync flick (and curb clues)
     for c in clusters:
         t0, t1 = c[0]["start"], c[-1]["end"]
         busy.append((t0 - 0.3, t1 + 0.3))
@@ -445,6 +450,7 @@ def process(run_dir: Path) -> dict:
     heading = [sign * x for x in heading]
     path = dead_reckon(t, heading, wheel_t, wheel_s, truth)
 
+    # ---- results: diagnostics, detections and thinned traces for the website
     step = 20                                                         # traces at 10 Hz for plotting
     shake = _moving_avg([abs(r) for r in x], 40)
     keep = [i for i in range(0, len(t), step) if t[i] <= run_end + 1.0]

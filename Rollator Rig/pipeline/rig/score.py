@@ -27,6 +27,7 @@ def _zone_times(timeline, s0, s1):
     return ts[i0], ts[i1]
 
 
+# human label for an object, as shown on the site
 def _label(o) -> str:
     t = o["type"]
     if t == "crack":
@@ -42,6 +43,7 @@ def _label(o) -> str:
     return t
 
 
+# Walks the answer key; for each object finds the best unused detection, then counts what's left as false alarms.
 def score(analysis: dict, truth: dict, timeline: list[dict]) -> dict:
     dets = [dict(d, used=False) for d in analysis["detections"]]
     objects = []
@@ -98,6 +100,7 @@ def score(analysis: dict, truth: dict, timeline: list[dict]) -> dict:
                 elif best.get("level") != o.get("level", "light"):
                     row["note"] = f"read as {best.get('level')}"
         objects.append(row)
+    # ---- leftovers and the summary
     false_alarms = [{k: v for k, v in d.items() if k != "used"} for d in dets if not d["used"]]
     found = sum(r["status"] == "found" for r in objects)
     tested = [r for r in objects if r["status"] != "not tested"]
@@ -135,6 +138,7 @@ def analyse_run(run_dir: Path) -> dict:
     return res
 
 
+# one-line summary for the console and the run's message on the site
 def summary_line(res: dict) -> str:
     if not res.get("ok"):
         return f"no results: {res.get('message')}"

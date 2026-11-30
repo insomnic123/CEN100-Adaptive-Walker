@@ -2,7 +2,7 @@
 // Arduino Mega or Uno. Open the Serial Monitor at 115200 baud ("Newline" line ending).
 //
 // Wiring: left wheel signal -> D5, right wheel signal -> D6.
-//         Red/brown from the wheel battery (9V through 2 diodes in your setup).
+//         Red/brown from the wheel battery (9V, connected directly).
 //         Battery minus MUST also go to an Arduino GND pin, or the servos won't follow the signal.
 //
 // It runs this loop on both wheels at once, 2 seconds per step:
@@ -45,6 +45,7 @@ void setup() {
   Serial.println(F("Continuous servo test. Type a pulse width (e.g. 1500) or 'a' for auto."));
 }
 
+// A typed number holds both wheels at that pulse; otherwise step through the automatic sequence.
 void loop() {
   if (Serial.available()) {
     String s = Serial.readStringUntil('\n');

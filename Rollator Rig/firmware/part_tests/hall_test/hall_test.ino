@@ -1,3 +1,4 @@
+// NOT USED ANY MORE: the wheels switched to photoresistors (see photo_test). Kept for reference.
 // PART TEST: A3144 Hall sensors. Does each sensor see a magnet?
 // Works on an Arduino (Mega/Uno) or the ESP32: pick the board in the IDE, the pins switch.
 // Open the Serial Monitor at 115200 baud and wave a magnet past each sensor.
@@ -34,6 +35,7 @@ void setup() {
   Serial.println(F("Expect: 'magnet' when close, 'clear' when moved away, LED on while any magnet is near."));
 }
 
+// Prints a line each time a sensor changes between magnet and clear, and lights the LED near a magnet.
 void loop() {
   int a = digitalRead(PIN_A);   // LOW = magnet detected
   int b = digitalRead(PIN_B);

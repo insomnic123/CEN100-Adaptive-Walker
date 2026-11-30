@@ -11,6 +11,7 @@ export async function GET() {
   return NextResponse.json(rows.map((r) => ({ id: r.id, name: r.name, created_at: r.created_at, course: JSON.parse(r.json) })));
 }
 
+// saves a course after checking its shape
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
   if (!isCourse(body?.course)) return NextResponse.json({ error: "invalid course" }, { status: 400 });

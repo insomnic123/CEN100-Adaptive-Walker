@@ -1,4 +1,4 @@
-// PART TEST: MPU-9250 (GY-9250 board) on the ESP32. Is it wired right, and does it sense motion?
+// PART TEST: the IMU (MPU-6500 on a GY-9250 board) on the ESP32. Is it wired right, and does it sense motion?
 // Board: ESP32 Dev Module. Serial Monitor at 115200 baud. No libraries needed (Wire is built in).
 //
 // Wiring: VCC -> 3V3, GND -> GND, SCL -> D22, SDA -> D21, AD0 -> GND, NCS -> 3V3,
@@ -20,6 +20,7 @@
 const int PIN_SDA = 21, PIN_SCL = 22;
 uint8_t addr = 0x68;
 
+// I2C helpers: read/write one register, and check an address answers.
 uint8_t readReg(uint8_t reg) {
   Wire.beginTransmission(addr);
   Wire.write(reg);
@@ -40,6 +41,7 @@ bool present(uint8_t a) {
   return Wire.endTransmission() == 0;
 }
 
+// Finds the IMU at 0x68 or 0x69, wakes it, sets +-500 deg/s and +-2 g, and prints its ID.
 void setup() {
   Serial.begin(115200);
   delay(500);
@@ -65,6 +67,7 @@ void printInfo() {
                 id == 0x71 ? "MPU-9250" : id == 0x73 ? "MPU-9255" : id == 0x70 ? "MPU-6500, no compass" : "unexpected");
 }
 
+// One reading: raw counts -> g and deg/s, plus pitch and roll worked out from gravity.
 void printReading() {
   Wire.beginTransmission(addr);
   Wire.write(0x3B);             // ACCEL_XOUT_H: accel x,y,z, temperature, gyro x,y,z
@@ -82,6 +85,7 @@ void printReading() {
 
 bool continuous = false;
 
+// Handles the typed letters, and prints 5 readings a second while continuous mode is on.
 void loop() {
   while (Serial.available()) {
     char c = Serial.read();

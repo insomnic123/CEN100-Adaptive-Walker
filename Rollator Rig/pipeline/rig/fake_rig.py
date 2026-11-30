@@ -11,6 +11,8 @@ from collections import deque
 from .calibration import TYPICAL
 
 
+# Behaves like rig_uno.ino over serial (READY, queue, P reports, DONE) but moves nothing.
+# --speedup makes its clock run faster than real time, so a 2-minute course tests in seconds.
 class FakeRig:
     QUEUE = 24
 
@@ -52,6 +54,7 @@ class FakeRig:
     def _now_ms(self) -> float:
         return (time.monotonic() - self.t0) * 1000 * self.speedup
 
+    # one command line from the laptop, handled like the sketch's handleLine()
     def _handle(self, line: str) -> None:
         if not line:
             return
@@ -79,6 +82,7 @@ class FakeRig:
             self.wheels_us = (int(l), int(r))
             self.out.append(b"OK\n")
 
+    # catch the fake clock up in 5 ms steps: play due lines, send P every 50 ms, DONE once ended
     def _step(self) -> None:
         if not self.running:
             return
@@ -125,6 +129,8 @@ class FakeWheelCounter:
                 return scale * (r0 + (r1 - r0) * (off - u0) / (u1 - u0))
         return scale * TYPICAL[-1][1]
 
+    # integrates each wheel's speed into hole counts and sends an H line every 100 ms,
+    # like photo_counter_esp32 (left wheel runs 6% fast, right 5% slow)
     def readline(self) -> bytes:
         now = time.monotonic()
         dt = (now - self.last) * self.speedup

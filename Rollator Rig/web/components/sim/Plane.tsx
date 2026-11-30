@@ -6,6 +6,9 @@ import type { Course, CourseObject, ObjectType, Pt } from "@/lib/types";
 import { isZone } from "@/lib/types";
 import { OBJECT_COLOURS, PointGlyph } from "./glyphs";
 
+// The drawing area: an SVG of the 30 m x 30 m sandbox showing the path, obstacles and run progress.
+// Handles drawing points, dragging points and obstacles, and dropping new obstacles from the palette.
+
 export const WORLD_M = 30; // the sandbox is 30 m x 30 m
 const PX = 20; // SVG pixels per metre
 const SIZE = WORLD_M * PX;
@@ -21,6 +24,7 @@ type Drag =
   | { kind: "object"; id: string; part: "whole" | "s0" | "s1"; grab: number }
   | null;
 
+// world metres (y up) <-> SVG pixels (y down), snapping to 0.5 m, and polyline formatting
 const toPx = ([x, y]: Pt): Pt => [x * PX, (WORLD_M - y) * PX];
 const snap = (v: number) => Math.round(v / SNAP_M) * SNAP_M;
 const clampW = (v: number) => Math.min(WORLD_M, Math.max(0, v));
@@ -45,6 +49,7 @@ export default function Plane(props: {
   const path = course.path;
   const L = pathLength(path);
 
+  // pointer position -> world point, and -> distance along the path (null if too far from it)
   const toWorld = (clientX: number, clientY: number): Pt | null => {
     const svg = svgRef.current;
     const m = svg?.getScreenCTM();

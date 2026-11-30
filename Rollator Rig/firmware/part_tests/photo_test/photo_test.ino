@@ -35,6 +35,8 @@ int readLevel(int pin) {
   return sum / OVERSAMPLE;
 }
 
+// One photoresistor: remembers the darkest and brightest levels seen, and reports dark/LIGHT changes
+// using thresholds at 40% and 60% of the way between them.
 struct Sensor {
   int pin;
   const char *name;
@@ -93,6 +95,7 @@ void setup() {
   Serial.println(F("Type l + Enter for current levels, r + Enter to reset."));
 }
 
+// Handles the typed letters, then checks both sensors every 2 ms.
 void loop() {
   if (Serial.available()) {
     char c = Serial.read();

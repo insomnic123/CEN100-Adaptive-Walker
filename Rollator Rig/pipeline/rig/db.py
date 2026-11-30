@@ -43,6 +43,7 @@ def _migrate() -> None:
             pass
 
 
+# open the database (creating tables from schema.sql if needed) in WAL mode
 def connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     _migrate()

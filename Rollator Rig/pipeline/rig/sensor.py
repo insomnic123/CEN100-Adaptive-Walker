@@ -28,6 +28,8 @@ ACC_LSB = 4096.0              # per g   (+-8 g)
 GYRO_LSB = 32.8               # per deg/s (+-1000 deg/s)
 
 
+# ---------------------------------------------------------------- recording the real kit
+# A background thread reads the ESP32's lines and writes them to CSV while the run plays.
 class SensorRecorder:
     def __init__(self, port: str, run_dir: Path):
         import serial
@@ -59,6 +61,7 @@ class SensorRecorder:
     def mark_begin(self, host_t: float) -> None:
         self.host_begin = host_t
 
+    # the thread: stamp each line with the laptop's arrival time and sort it into the right file
     def _loop(self) -> None:
         self.ser.reset_input_buffer()
         while not self._stop.is_set():
@@ -93,6 +96,7 @@ class SensorRecorder:
     def imu_lines(self) -> int:
         return self.counts["I"]
 
+    # stop the thread, close the files and write sensor_meta.json
     def stop(self) -> dict:
         self._stop.set()
         self._thread.join(timeout=2)
@@ -110,6 +114,7 @@ JOLT_DEG = {1: 6, 2: 12, 3: 18, 4: 10}
 BUZZ_DEG = {1: 3, 2: 6}
 
 
+# small 3x3 matrix helpers for the fake IMU: rotation about an axis, product, matrix x vector, transpose
 def _rot(axis: tuple[float, float, float], ang: float):
     x, y, z = axis
     c, s, C = math.cos(ang), math.sin(ang), 1 - math.cos(ang)
@@ -185,6 +190,7 @@ def fake_sensor(run_dir: Path, seed: int = 1) -> dict:
     ww.writerow(["host_t", "esp_ms", "left", "right", "left_edge_ms", "right_edge_ms"])
     edges = [0, 0]
     last_counts = [0, 0]
+    # one fake IMU sample every 5 ms; one wheel line every 100 ms
     start = -2000                                   # sensor log starts 2 s before the run
     for t in range(start, end_ms - 1, 5):
         k = max(0, t)

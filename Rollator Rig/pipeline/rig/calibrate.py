@@ -26,6 +26,7 @@ MIN_COUNTS = 8                # speed: time at least 2 full turns...
 MAX_WINDOW_S = 8.0            # ...but give up after 8 s (very slow speeds)
 
 
+# ---------------------------------------------------------------- reading the ESP32 counter
 @dataclass
 class Reading:
     ms: int                   # ESP32 clock
@@ -62,6 +63,8 @@ def _now(esp) -> Reading:
     return _wait_until(esp, 0)
 
 
+# ---------------------------------------------------------------- measuring
+# set both wheel pulses directly (C command) and wait for the Arduino's OK
 def _drive(rig, left_us: int, right_us: int) -> None:
     rig.write(f"C,{left_us},{right_us}\n".encode())
     deadline = time.monotonic() + 2
@@ -99,6 +102,8 @@ def _measure(rig, esp, side: str, us: int, settle_s: float,
     return holes / HOLES / max_window_s
 
 
+# ---------------------------------------------------------------- the calibration routine
+# Per wheel: find the stop pulse (neutral), then measure turns/s at each offset from it.
 def run(rig, esp, invert: dict[str, bool], log=print) -> dict:
     handshake(rig)
     cal = calibration.default()
@@ -117,6 +122,7 @@ def run(rig, esp, invert: dict[str, bool], log=print) -> dict:
                 neutral = 1500
                 log(f"  {side}: never fully stopped near 1500 us; check the servo's trim screw")
             log(f"  neutral {neutral} us")
+            # speed curve: offset from neutral (us) -> turns/s
             table = [[0, 0.0]]
             for off in OFFSETS:
                 rps = _measure(rig, esp, side, neutral + sign * off, 0.8, MIN_COUNTS, MAX_WINDOW_S)

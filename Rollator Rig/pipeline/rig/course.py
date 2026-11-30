@@ -19,6 +19,8 @@ def _dist(a: Point, b: Point) -> float:
     return math.hypot(b[0] - a[0], b[1] - a[1])
 
 
+# ---------------------------------------------------------------- a path as a list of points
+# Positions along it are distances s from the start (metres); cum[i] = distance to point i.
 @dataclass
 class Polyline:
     pts: list[Point]
@@ -74,6 +76,7 @@ class Polyline:
         return best_s
 
 
+# ---------------------------------------------------------------- rounding the corners
 def rounded(pts: list[Point], radius: float, step: float = 0.05) -> list[Point]:
     """Replace each interior corner with a circular arc of `radius` (shrunk if the
     neighbouring segments are too short), sampled every `step` metres."""
@@ -107,6 +110,8 @@ def rounded(pts: list[Point], radius: float, step: float = 0.05) -> list[Point]:
     return out
 
 
+# ---------------------------------------------------------------- a loaded course
+# Holds the raw JSON, the path as drawn and the rounded route the rig follows, plus turn checks.
 @dataclass
 class Course:
     raw: dict

@@ -2,7 +2,7 @@
 import type { Course, CourseObject, Pt } from "./types";
 
 // Rig limits (servo rig: continuous-servo wheels, standard-servo deck). Mirror pipeline/rig/compiler.py.
-export const WHEEL_MAX_RPS = 1.2; // typical FS90R top speed with margin; calibration may allow more
+export const WHEEL_MAX_RPS = 1.2; // fallback top speed until data/calibration.json exists
 export const YAW_LIMIT_DEG = 90; // yaw servo travel either side of the starting direction
 export const SERVO_LIMIT_DEG = 25;
 export const SETUP_S = 6; // standstill + sync tap before the wheels move
@@ -24,6 +24,8 @@ export function yawRange(deck: DeckSettings): [number, number] {
   return deck.yaw_sign > 0 ? [lo, hi] : [-hi, -lo];
 }
 
+// ---------------------------------------------------------------- path geometry
+// Distances along the path (s) are metres from the first point; cumulative()[i] = distance to point i.
 const dist = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
 export function cumulative(path: Pt[]): number[] {
@@ -125,6 +127,8 @@ export function netTurnDeg(path: Pt[]): number {
   return (total * 180) / Math.PI;
 }
 
+// ---------------------------------------------------------------- course checks
+// Run on every edit; any "error" disables Run on rig. Mirrors the compiler's checks.
 export type Check = { level: "error" | "warning" | "ok"; text: string };
 
 export function checkCourse(c: Course, deck: DeckSettings = DEFAULT_DECK): { checks: Check[]; length: number; runTimeS: number; peakRps: number } {
@@ -185,6 +189,7 @@ export function checkCourse(c: Course, deck: DeckSettings = DEFAULT_DECK): { che
   return { checks, length, runTimeS, peakRps };
 }
 
+// ---------------------------------------------------------------- labels and starter courses
 export function objectLabel(o: CourseObject): string {
   switch (o.type) {
     case "crack": return `Crack (${o.severity})`;

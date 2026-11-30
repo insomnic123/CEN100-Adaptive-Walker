@@ -15,6 +15,8 @@ class RigError(RuntimeError):
     pass
 
 
+# ---------------------------------------------------------------- opening the port
+# The real Mega through pyserial, or the software rig with --fake.
 def open_port(port: str | None, fake: bool = False, speedup: float = 1.0):
     if fake:
         from .fake_rig import FakeRig
@@ -40,11 +42,13 @@ def _port_hint(port: str, err: str) -> str:
     return f"could not open {port}: {why}\n  ports seen: {found}"
 
 
+# one line from the Mega as text ('' if nothing arrived within the 20 ms timeout)
 def _readline(link) -> str:
     raw = link.readline()
     return raw.decode(errors="replace").strip() if raw else ""
 
 
+# ---------------------------------------------------------------- start-up
 def handshake(link, wait_s: float = 6.0, trims: dict | None = None) -> int:
     """Opening the port resets the Arduino (about 2 s). Wait for READY, nudging with H,
     then send the deck trims (data/deck.json unless given)."""
@@ -79,6 +83,7 @@ def send_trims(link, trims: dict | None = None) -> None:
     print("  warning: no reply to the deck trims; re-upload the latest rig_bench.ino / rig_uno.ino")
 
 
+# ---------------------------------------------------------------- playing a run
 def stream(link, compiled: Compiled, run_dir: Path,
            on_progress: Callable[[float], None] | None = None,
            should_abort: Callable[[], bool] | None = None,
@@ -95,6 +100,7 @@ def stream(link, compiled: Compiled, run_dir: Path,
             wr.writerow([ln.t_ms, ln.left_us, ln.right_us, ln.yaw_deg, ln.pitch_deg, ln.roll_deg,
                          ln.jolt, ln.buzz, ln.s])
 
+    # connect, then keep at most queue_size - 4 lines unplayed on the Mega
     queue_size = handshake(link)
     window = max(4, queue_size - 4)                  # keep a little headroom on the Arduino
     lines = compiled.lines
@@ -105,6 +111,7 @@ def stream(link, compiled: Compiled, run_dir: Path,
     logw = csv.writer(log)
     logw.writerow(["t_ms", "executed", "queued", "s"])
 
+    # send lines until the Mega holds `window` unplayed ones
     def top_up() -> None:
         nonlocal sent
         while sent < n and sent - executed < window:
@@ -118,6 +125,7 @@ def stream(link, compiled: Compiled, run_dir: Path,
     ended = aborted = False
     last_report = time.monotonic()
     last_ui = 0.0
+    # main loop: read the Mega's reports, top up its queue, end or abort, and watch for silence
     try:
         while True:
             tag, val = parse(_readline(link))

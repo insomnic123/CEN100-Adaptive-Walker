@@ -1,5 +1,6 @@
 import type { ObjectType } from "@/lib/types";
 
+// Colours, palette entries and small icons for each obstacle type.
 export const OBJECT_COLOURS: Record<ObjectType, string> = {
   crack: "var(--crack)",
   curb: "var(--curb)",

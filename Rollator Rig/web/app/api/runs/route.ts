@@ -8,6 +8,7 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
   if (!isCourse(body?.course) || body.course.path.length < 2)
     return NextResponse.json({ error: "invalid course" }, { status: 400 });
+  // one run at a time: refuse if another is queued or running
   const db = getDb();
   const busy = db.prepare("SELECT id FROM runs WHERE status IN ('queued','running') LIMIT 1").get();
   if (busy) return NextResponse.json({ error: "the rig is already busy with another run" }, { status: 409 });

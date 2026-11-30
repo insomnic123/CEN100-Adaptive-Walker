@@ -16,6 +16,7 @@ from dataclasses import dataclass, asdict
 from . import calibration, deck as deck_settings
 from .course import Course
 
+# ---------------------------------------------------------------- timing and limits
 TICK_S = 0.02                 # 50 Hz timeline
 CALIBRATE_S = 5.0             # standstill at the start for tilt + gyro bias
 SYNC_AT_S = 5.0               # sync jolt, lines up the kit's clock with this timeline
@@ -33,6 +34,8 @@ JOLT_NONE, JOLT_SMALL, JOLT_LARGE, JOLT_CURB, JOLT_SYNC = 0, 1, 2, 3, 4
 BUZZ = {"light": 1, "heavy": 2}
 
 
+# ---------------------------------------------------------------- output types
+# Line = one 20 ms step of the timeline; Compiled = all lines plus the answer key and any problems.
 @dataclass
 class Line:
     t_ms: int
@@ -59,17 +62,20 @@ class Compiled:
     warnings: list[str]
 
 
+# smoothstep: 0 -> 1 with zero slope at both ends (3t^2 - 2t^3), so tilts ease in and out
 def _smooth(t: float) -> float:
     t = max(0.0, min(1.0, t))
     return t * t * (3 - 2 * t)
 
 
+# a zone's value at route position s: ramps up over `ramp` metres after s0 and down before s1
 def _zone_value(s: float, s0: float, s1: float, value: float, ramp: float = 0.4) -> float:
     if s < s0 - 1e-9 or s > s1 + 1e-9:
         return 0.0
     return value * _smooth((s - s0) / ramp) * (1 - _smooth((s - (s1 - ramp)) / ramp))
 
 
+# ---------------------------------------------------------------- the compiler
 def compile_course(src, cal: dict | None = None) -> Compiled:
     course = Course.load(src)
     cal = cal or calibration.load()
@@ -123,6 +129,7 @@ def compile_course(src, cal: dict | None = None) -> Compiled:
         warnings.append(f"the deck starts turned {abs(yaw_start):.0f} degrees {'left' if yaw_start > 0 else 'right'} "
                         f"so the turns fit the trimmed yaw servo (headings are measured from the start)")
 
+    # ---- what the deck should show at route position s
     def tilt(s: float, kind: str, key: str) -> float:
         deg = 0.0
         for z in zones:
@@ -170,6 +177,7 @@ def compile_course(src, cal: dict | None = None) -> Compiled:
 
     prev_h = smooth_heading(0.0)
 
+    # append one timeline line at the current t and s, converting speeds and angles to servo values
     def emit(l_rps: float, r_rps: float, pitch_extra: float = 0.0, jolt: int = JOLT_NONE) -> None:
         nonlocal peak_rps, low_rps
         peak_rps = max(peak_rps, l_rps, r_rps)
@@ -204,6 +212,7 @@ def compile_course(src, cal: dict | None = None) -> Compiled:
                 curb_left -= TICK_S
             continue
 
+        # ordinary moving step: advance, read the heading change, split speed between the wheels
         ds = min(v * TICK_S, route.length - s)
         h = smooth_heading(s + ds)
         dh = math.atan2(math.sin(h - prev_h), math.cos(h - prev_h))
@@ -213,6 +222,7 @@ def compile_course(src, cal: dict | None = None) -> Compiled:
         l_rps = (v - omega * track / 2) / circ
         r_rps = (v + omega * track / 2) / circ
 
+        # cracks passed during this step flick the deck on this line
         jolt = JOLT_NONE
         while next_event < len(point_events) and point_events[next_event]["type"] == "crack" \
                 and s + ds >= point_events[next_event]["route_s"]:
@@ -224,6 +234,7 @@ def compile_course(src, cal: dict | None = None) -> Compiled:
         emit(l_rps, r_rps, jolt=jolt)
         t += TICK_S
 
+    # ---- final stop line, then the speed checks and the answer key
     emit(0, 0)
     if peak_rps > top_rps:
         errors.append(f"wheels would need {peak_rps:.2f} turns/s but the servos top out near {top_rps:.2f}; "
@@ -253,5 +264,6 @@ def compile_course(src, cal: dict | None = None) -> Compiled:
     return Compiled(lines, truth, t, errors, sorted(set(warnings)))
 
 
+# the timeline as dicts (for writing CSV)
 def timeline_rows(c: Compiled) -> list[dict]:
     return [asdict(x) for x in c.lines]

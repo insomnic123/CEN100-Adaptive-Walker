@@ -2,7 +2,6 @@
 //
 // Board: ESP32 Dev Module. No libraries needed. (Wheel calibration still uses photo_counter_esp32.) Streams over USB serial at 921600 baud;
 // rig_driver.py (run / watch with --esp-port) records it next to each run's answer key.
-// (Wi-Fi/UDP comes later; the lines stay the same.)
 //
 // Wiring
 //   MPU-6500/9250 (GY board): VCC -> 3V3, GND -> GND, SCL -> D22, SDA -> D21, AD0 -> GND,
@@ -34,6 +33,7 @@ uint8_t imuAddr = 0x68;
 uint8_t imuId = 0;
 bool imuOk = false;
 
+// Register read/write helpers over I2C, and a check for which address answers.
 void imuWrite(uint8_t reg, uint8_t val) {
   Wire.beginTransmission(imuAddr);
   Wire.write(reg);
@@ -54,6 +54,7 @@ bool imuPresent(uint8_t a) {
   return Wire.endTransmission() == 0;
 }
 
+// Finds the IMU, resets it and sets 200 Hz sampling, filters and ranges.
 void imuSetup() {
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
   if (imuPresent(0x68)) imuAddr = 0x68;
@@ -75,6 +76,7 @@ void imuSetup() {
   imuOk = true;
 }
 
+// Reads accel + gyro in one 14-byte burst and prints one I line (raw counts).
 void imuSample(uint32_t ms) {
   Wire.beginTransmission(imuAddr);
   Wire.write(0x3B);                      // accel x,y,z, temperature, gyro x,y,z
@@ -126,6 +128,7 @@ Wheel left, right;
 bool buttonDown = false;
 uint32_t buttonChangedMs = 0;
 
+// Prints a K line whenever the button changes (pressed = pin pulled LOW).
 void buttonSample(uint32_t ms) {
   bool down = digitalRead(PIN_BUTTON) == LOW;
   if (down != buttonDown && ms - buttonChangedMs > 30) {   // 30 ms debounce
@@ -136,6 +139,7 @@ void buttonSample(uint32_t ms) {
 }
 
 // ---------------------------------------------------------------- setup / loop
+// S line: which IMU was found (00 = none), so the laptop can tell the kit is alive.
 void sendStatus() {
   Serial.printf("S,sensor_esp32,%02X\n", imuOk ? imuId : 0);
   if (!imuOk) Serial.println("E,IMU not found on SDA D21 / SCL D22");
@@ -152,6 +156,8 @@ void setup() {
   sendStatus();
 }
 
+// Three timed jobs, no delays: IMU every 5 ms, wheels + button every 4 ms, W report every 100 ms,
+// plus a status line every 5 s.
 void loop() {
   static uint32_t nextImu = micros(), nextWheel = micros(), nextReport = 0, nextStatus = 5000;
   uint32_t us = micros();

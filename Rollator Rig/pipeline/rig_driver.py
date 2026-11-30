@@ -1,15 +1,17 @@
 """Drive the cardboard rig.
 
   python rig_driver.py ports                                   list serial ports
-  python rig_driver.py spin --port COM3 --left 1600             check a wheel's direction (3 s)
-  python rig_driver.py trim --port COM3                         straighten and level the deck at rest
-  python rig_driver.py calibrate --port COM3 --esp-port COM5    measure the wheel servos once
+  python rig_driver.py spin --port COM6 --left 1600             check a wheel's direction (3 s)
+  python rig_driver.py trim --port COM6                         straighten and level the deck at rest
+  python rig_driver.py calibrate --port COM6 --esp-port COM5    measure the wheel servos once
   python rig_driver.py compile ../data/courses/example.json     check a course, no hardware
-  python rig_driver.py run ../data/courses/example.json --port COM3
+  python rig_driver.py run ../data/courses/example.json --port COM6
   python rig_driver.py run ../data/courses/example.json --fake --speedup 20
-  python rig_driver.py watch --port /dev/ttyACM0                run whatever the website queues
+  python rig_driver.py watch --port COM6                        run whatever the website queues
   python rig_driver.py watch --port COM6 --esp-port COM7        ...and record + score the sensor kit
   python rig_driver.py process ../data/runs/run-12              re-analyse a recorded run
+
+Every command is a cmd_* function below; main() at the bottom maps the command name to it.
 """
 from __future__ import annotations
 
@@ -24,9 +26,12 @@ from rig import calibration, db
 from rig.compiler import compile_course
 from rig.driver import RigError, handshake, open_port, send_trims, stream
 
+# Each run's files (truth.json, timeline.csv, imu.csv, results.json, ...) go in data/runs/<run>/.
 RUNS_DIR = db.ROOT / "data" / "runs"
 
 
+# ---------------------------------------------------------------- helpers
+# Prints what the compiler produced: route length, run time, peak wheel speed, object times, problems.
 def summarise(c) -> None:
     t = c.truth
     print(f"  route length   {t['route_length_m']:.2f} m (rounded corners)")
@@ -43,6 +48,7 @@ def summarise(c) -> None:
         print(f"  ERROR: {e}")
 
 
+# --port auto / --esp-port auto: pick the two USB serial ports without being told their COM numbers.
 ARDUINO_VIDS = {0x2341, 0x2A03}                      # genuine Arduino boards (a Mega clone may be 0x1A86)
 
 
@@ -71,6 +77,8 @@ def resolve_ports(args) -> None:
     print(f"ports: Mega {args.port}" + (f", ESP32 {args.esp_port}" if getattr(args, "esp_port", None) else ""))
 
 
+# ---------------------------------------------------------------- commands
+# ports: list the serial ports, to find the Mega's and the ESP32's COM numbers.
 def cmd_ports(_args) -> int:
     from serial.tools import list_ports
     ports = list(list_ports.comports())
@@ -81,6 +89,7 @@ def cmd_ports(_args) -> int:
     return 0
 
 
+# spin: drive the wheels directly for a few seconds (C command), to check which way is forward.
 def cmd_spin(args) -> int:
     """Spin the wheels briefly at given pulse widths, to see which way 'forward' is."""
     link = open_port(args.port, args.fake)
@@ -98,6 +107,7 @@ def cmd_spin(args) -> int:
     return 0
 
 
+# calibrate: measure each wheel servo's speed curve with the ESP32 counters -> data/calibration.json.
 def cmd_calibrate(args) -> int:
     from rig import calibrate
     if args.fake:
@@ -125,12 +135,14 @@ def cmd_calibrate(args) -> int:
     return 0
 
 
+# compile: turn a course into a timeline and print the summary, without touching hardware.
 def cmd_compile(args) -> int:
     c = compile_course(args.course)
     summarise(c)
     return 1 if c.errors else 0
 
 
+# ---------------------------------------------------------------- sensor kit (shared by run and watch)
 def start_sensor(args, run_dir):
     """Starts recording the ESP32 (if --esp-port), waiting until IMU data arrives."""
     if not getattr(args, "esp_port", None):
@@ -163,6 +175,7 @@ def finish_sensor(args, rec, run_dir) -> str | None:
     return line
 
 
+# process: re-run processing + scoring on a saved run folder (after changing the detectors, say).
 def cmd_process(args) -> int:
     from rig.score import analyse_run, summary_line
     res = analyse_run(args.run_dir)
@@ -177,6 +190,7 @@ def cmd_process(args) -> int:
     return 0 if res.get("ok") else 1
 
 
+# run: play one course from the command line: compile, record the kit, stream to the Mega, score.
 def cmd_run(args) -> int:
     c = compile_course(args.course)
     summarise(c)
@@ -205,6 +219,9 @@ def cmd_run(args) -> int:
     return 0
 
 
+# watch: the website mode. Loop forever, taking runs the site queued in the database one at a time:
+#   compile -> mark running -> record + stream (with progress and abort) -> process + score -> mark done.
+#   A failure fails that run only; the watcher keeps going.
 def cmd_watch(args) -> int:
     con = db.connect()
     stale = db.fail_stale_runs(con)
@@ -214,12 +231,14 @@ def cmd_watch(args) -> int:
     link = None
     try:
         while True:
+            # oldest queued run, if any; otherwise check again in 0.5 s
             row = db.next_queued_run(con)
             if row is None:
                 time.sleep(0.5)
                 continue
             run_id = row["id"]
             print(f"run {run_id}: compiling")
+            # a course the rig can't play fails here, before anything moves
             c = compile_course(json.loads(row["course_json"]))
             if c.errors:
                 db.set_run(con, run_id, status="error", message="; ".join(c.errors),
@@ -229,6 +248,7 @@ def cmd_watch(args) -> int:
                        started_at=datetime.now().isoformat(timespec="seconds"),
                        message="; ".join(c.warnings) or None)
             try:
+                # the Mega's port stays open between runs: every open resets the board
                 if link is None:
                     link = open_port(args.port, args.fake, args.speedup)
                 run_dir = RUNS_DIR / f"run-{run_id}"
@@ -242,6 +262,7 @@ def cmd_watch(args) -> int:
                     if rec:
                         rec.stop()
                     raise
+                # finished: score the sensor log (if one was recorded), then close the run
                 summary = None
                 if not res["aborted"] and (rec is not None or args.fake):
                     db.set_run(con, run_id, message="processing the sensor data")
@@ -253,6 +274,7 @@ def cmd_watch(args) -> int:
                 print(f"run {run_id}: {'aborted' if res['aborted'] else 'done'}")
             except KeyboardInterrupt:
                 raise
+            # any other error: mark this run failed, stop the rig, drop the port (reopened next run)
             except Exception as e:                       # anything else: fail this run, keep watching
                 msg = str(e) if isinstance(e, (RigError, OSError)) else f"{type(e).__name__}: {e}"
                 try:
@@ -276,6 +298,7 @@ def cmd_watch(args) -> int:
     return 0
 
 
+# trim: interactive prompt to straighten and level the deck; each change is sent live as a D line.
 TRIM_HELP = """Adjust until the deck faces straight forward and sits level:
   y+ / y-     nudge yaw by 2 degrees        y 35    set yaw trim to 35
   p+ / p-     nudge pitch by 2 degrees      p -30   set pitch trim to -30
@@ -338,6 +361,8 @@ def cmd_trim(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- command line
+# Builds the argument parser for every command, resolves 'auto' ports, then calls the cmd_* function.
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)

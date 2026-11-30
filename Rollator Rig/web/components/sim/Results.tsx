@@ -2,6 +2,8 @@
 
 import type { Pt, RunResults } from "@/lib/types";
 
+// The results panel under the editor: score, per-object list, false alarms, tilt chart and path chart.
+
 type Ok = Extract<RunResults, { ok: true }>;
 
 const ICON = { found: "✓", missed: "✗", "wrong type": "~", "not tested": "–" } as const;
@@ -60,6 +62,7 @@ export default function Results({ results }: { results: RunResults }) {
   );
 }
 
+// Tilt (line) and shaking (lower trace) over the run, scaled to fit, with the course objects marked.
 function TiltChart({ r }: { r: Ok }) {
   const W = 270, H = 120, pad = 4;
   const { t, tilt_deg, shake_dps } = r.traces;
@@ -90,6 +93,7 @@ function TiltChart({ r }: { r: Ok }) {
   );
 }
 
+// The course path and the dead-reckoned path, scaled together to fit the box.
 function PathChart({ course, measured }: { course: Pt[]; measured: Pt[] }) {
   const W = 270, H = 170, pad = 8;
   const pts = [...course, ...measured];

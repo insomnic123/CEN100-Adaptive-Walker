@@ -2,7 +2,7 @@
 // Arduino Mega or Uno. Open the Serial Monitor at 115200 baud ("Newline" line ending).
 //
 // Wiring: yaw signal -> D9, pitch signal -> D10, roll signal -> D11 (optional).
-//         Red -> Arduino 5V, brown -> Arduino GND (your setup; put the capacitor across 5V/GND).
+//         Red -> Arduino 5V, brown -> Arduino GND.
 //
 // Test the servos BEFORE mounting them on the cardboard deck: the sweep uses the full 0-180 range.
 //
@@ -36,6 +36,7 @@ bool moveAndWait(Servo &s, int angle, unsigned long ms) {
   return true;
 }
 
+// The automatic test for one servo; returns false as soon as something is typed.
 bool testOne(int i) {
   Serial.print(F("Testing "));
   Serial.println(NAMES[i]);
@@ -55,6 +56,7 @@ bool testOne(int i) {
   return moveAndWait(s, 90, 1500);
 }
 
+// Typed command: "a" for auto, or "<servo> <angle>" to move one servo by hand.
 void handleCommand() {
   String cmd = Serial.readStringUntil('\n');
   cmd.trim();
@@ -92,6 +94,7 @@ void setup() {
   Serial.println(F("Servo test ready. Type e.g. 'yaw 45' to take over, 'a' for auto."));
 }
 
+// Typed commands take over; otherwise test each servo in turn, then repeat after 2 s.
 void loop() {
   if (Serial.available()) {
     handleCommand();

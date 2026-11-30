@@ -8,7 +8,7 @@
 // Go back to rig_uno.ino once the ESP32 is here and `rig_driver.py calibrate` has been run.
 //
 // Servos only:
-//   D5  left wheel   continuous servo (FS90R type)
+//   D5  left wheel   continuous servo
 //   D6  right wheel  continuous servo
 //   D9  deck yaw     standard servo (SG90): heading, 0-180 deg = -90..+90 deg
 //   D10 deck pitch   standard servo: slopes, curb lift, and the crack/curb jolts
@@ -36,12 +36,12 @@ const uint8_t QUEUE_SIZE = 24;
 
 // ---------------------------------------------------------------- bench settings (edit these)
 // The two wheel servos face opposite ways on the rig, so one of them usually needs inverting.
-// Test with:  python rig_driver.py spin --port COM3 --left 1600 --right 1600
+// Test with:  python rig_driver.py spin --port COM6 --left 1600 --right 1600
 // Each wheel should roll the way the rig "walks". Flip the flag for any wheel that goes backwards.
 const bool INVERT_LEFT = false;
 const bool INVERT_RIGHT = false;
 // If a wheel creeps when sent exactly 1500 us, nudge its trim (try steps of 5) until it stops:
-//   python rig_driver.py spin --port COM3 --left 1500 --right 1500
+//   python rig_driver.py spin --port COM6 --left 1500 --right 1500
 // (or turn the small trim pot on the servo, if it has one, and leave these at 0).
 const int16_t TRIM_LEFT_US = 0;
 const int16_t TRIM_RIGHT_US = 0;
@@ -65,6 +65,7 @@ const uint16_t BUZZ_HALF_MS = 80;   // rough patch: about 6 flicks per second
 Servo wheelL, wheelR, yawServo, pitchServo, rollServo;
 
 // ---------------------------------------------------------------- command queue
+// One timeline line from the laptop, stored until its time comes (16 bytes each).
 struct Cmd {
   uint32_t t;      // ms since B
   uint16_t left;   // wheel pulse width in us, 0 = stop (detached)
@@ -75,10 +76,12 @@ struct Cmd {
   uint8_t jolt;    // 0 none, 1 small crack, 2 large crack, 3 curb drop, 4 sync
   uint8_t buzz;    // 0 off, 1 light, 2 heavy
 };
+// Ring buffer of waiting lines: qHead = next to play, qCount = how many are waiting. cur = last line played.
 Cmd queue[QUEUE_SIZE];
 uint8_t qHead = 0, qCount = 0;
 Cmd cur;
 
+// IDLE = waiting for a run; RUNNING = playing lines; RETURNING = run over, deck swinging back to centre.
 enum State : uint8_t { IDLE, RUNNING, RETURNING };
 State state = IDLE;
 bool ending = false, aborted = false, starvedReported = false;
@@ -93,6 +96,7 @@ uint32_t buzzNext = 0;
 bool buzzUp = false;
 int16_t lastPitchWritten = -1;
 
+// incoming serial line, built up one character at a time
 char line[72];
 uint8_t lineLen = 0;
 
@@ -120,6 +124,7 @@ uint16_t benchPulse(uint16_t us, bool invert, int16_t trim) {
   return (uint16_t)constrain(1500 + trim + off, 500, 2500);
 }
 
+// Sets one wheel's pulse width; 0 detaches the servo so it gets no pulses at all and can't creep.
 void driveWheel(Servo &s, uint8_t pin, uint16_t us) {
   if (us != 0) {
     if (pin == PIN_WHEEL_L) us = benchPulse(us, INVERT_LEFT, TRIM_LEFT_US);
@@ -138,6 +143,7 @@ void stopWheels() {
   driveWheel(wheelR, PIN_WHEEL_R, 0);
 }
 
+// Deck servo writes: add the trim, then keep within 0-180. Pitch is only rewritten when it changes.
 void writePitch(int angle) {
   angle = constrain(angle + pitchTrim, 0, 180);
   if (angle != lastPitchWritten) {
@@ -149,6 +155,7 @@ void writePitch(int angle) {
 void writeYaw(int angle) { yawServo.write(constrain(angle + yawTrim, 0, 180)); }
 void writeRoll(int angle) { rollServo.write(constrain(angle + rollTrim, 0, 180)); }
 
+// All deck servos to centre (plus trims), and cancel any jolt or buzz.
 void centreDeck() {
   writeYaw(SERVO_CENTRE);
   writeRoll(SERVO_CENTRE);
@@ -163,6 +170,7 @@ void clearQueue() {
   qCount = 0;
 }
 
+// End of a run (or an abort): stop, clear the queue, centre the deck, then say DONE after 800 ms.
 void beginReturn(bool wasAborted, uint32_t now) {
   aborted = wasAborted;
   stopWheels();
@@ -172,6 +180,7 @@ void beginReturn(bool wasAborted, uint32_t now) {
   state = RETURNING;
 }
 
+// Jolt code -> how many degrees the pitch servo flicks for 70 ms.
 uint8_t joltAmplitude(uint8_t code) {
   switch (code) {
     case 1: return 6;    // small crack
@@ -182,6 +191,8 @@ uint8_t joltAmplitude(uint8_t code) {
   }
 }
 
+// Called every loop: pitch = the line's angle + any active jolt, or + the rough-patch buzz
+// (toggled every 80 ms, i.e. 6.25 flicks per second).
 void updatePitch(uint32_t now) {
   int offset = 0;
   if (joltUntil) {
@@ -200,6 +211,7 @@ void updatePitch(uint32_t now) {
   writePitch(pitchBase + offset);
 }
 
+// Plays one line: changes only the servos whose values changed, and starts a jolt if it has one.
 void apply(const Cmd &c, uint32_t now) {
   if (c.left != cur.left) driveWheel(wheelL, PIN_WHEEL_L, c.left);
   if (c.right != cur.right) driveWheel(wheelR, PIN_WHEEL_R, c.right);
@@ -229,6 +241,7 @@ uint8_t parseInts(char *s, long *v, uint8_t n) {
   return i;
 }
 
+// T line -> a Cmd at the back of the queue. Returns false if the line is malformed.
 bool parseT(char *s) {
   long v[8];
   if (parseInts(s, v, 8) != 8) return false;
@@ -255,6 +268,7 @@ void sendReady() {
   Serial.println(QUEUE_SIZE);
 }
 
+// One complete command from the laptop (see pipeline/rig/protocol.py for the full list).
 void handleLine(char *s, uint32_t now) {
   long v[3];
   switch (s[0]) {
@@ -315,6 +329,7 @@ void handleLine(char *s, uint32_t now) {
   }
 }
 
+// Collects incoming bytes into `line`; each newline hands the finished line to handleLine().
 void readSerial(uint32_t now) {
   while (Serial.available()) {
     char ch = Serial.read();
@@ -329,6 +344,7 @@ void readSerial(uint32_t now) {
   }
 }
 
+// Progress report: P,<run ms>,<lines played>,<lines waiting>.
 void report(uint32_t t) {
   Serial.print(F("P,"));
   Serial.print(t);
@@ -358,6 +374,7 @@ void bootWiggle() {
 }
 
 // ---------------------------------------------------------------- setup / loop
+// Power-up: open serial, attach the deck servos, centre them, leave the wheels detached, say READY.
 void setup() {
   Serial.begin(115200);
   yawServo.attach(PIN_YAW);
@@ -370,6 +387,8 @@ void setup() {
   sendReady();
 }
 
+// Main loop, never blocks: read commands, play every line that is due, keep the pitch flicks going,
+// report progress every 50 ms, and finish the return to centre.
 void loop() {
   uint32_t now = millis();
   readSerial(now);
@@ -383,6 +402,7 @@ void loop() {
       executed++;
       starvedReported = false;
     }
+    // queue empty: either the run is over, or the laptop fell behind
     if (!qCount) {
       if (ending && t >= cur.t) {
         beginReturn(false, now);

@@ -9,11 +9,15 @@ import Plane, { type DragNew, type Mode, type PlaneApi } from "./Plane";
 import { PALETTE, PaletteIcon } from "./glyphs";
 import Results from "./Results";
 
+// The /sim page: toolbar, drawing plane, object palette, course settings, checks, run controls and results.
+
+// localStorage key for the unsaved draft, and the run states that mean the run is over
 const DRAFT_KEY = "rig-sandbox-draft";
 const FINISHED: Run["status"][] = ["done", "error", "aborted"];
 
 type Saved = { id: number; name: string; created_at: string; course: Course };
 
+// a new obstacle dropped at distance s, with default settings (zones span 1 m either side)
 function newObject(type: ObjectType, s: number, length: number): CourseObject {
   const id = `${type[0]}${Date.now().toString(36)}${Math.floor(Math.random() * 1e3)}`;
   const r = (v: number) => Math.round(v * 100) / 100;
@@ -30,6 +34,7 @@ function newObject(type: ObjectType, s: number, length: number): CourseObject {
 
 const fmtTime = (s: number) => `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
 
+// ---------------------------------------------------------------- the editor
 export default function SimEditor() {
   const [course, setCourse] = useState<Course>(EXAMPLE_COURSE);
   const [mode, setMode] = useState<Mode>("edit");
@@ -80,6 +85,7 @@ export default function SimEditor() {
     }
   }, [course]);
 
+  // ---- saved courses list (from the database)
   const refreshSaved = useCallback(async () => {
     const res = await fetch("/api/courses");
     if (res.ok) setSaved(await res.json());
@@ -118,6 +124,7 @@ export default function SimEditor() {
   // ---- course updates
   const update = (patch: Partial<Course>) => setCourse((c) => ({ ...c, ...patch }));
   const clearFinishedRun = () => setRun((r) => (r && FINISHED.includes(r.status) ? null : r));
+  // a new path: keep the obstacles, but pull any that now sit past its end back onto it
   const setPath = (path: Pt[]) => {
     clearFinishedRun();
     setCourse((c) => {
@@ -222,6 +229,7 @@ export default function SimEditor() {
     a.click();
     URL.revokeObjectURL(a.href);
   };
+  // queue the course as a run; the watcher picks it up from the database
   const startRun = async () => {
     setNotice(null);
     const res = await fetch("/api/runs", {
@@ -241,8 +249,10 @@ export default function SimEditor() {
     if (run) await fetch(`/api/runs/${run.id}/abort`, { method: "POST" });
   };
 
+  // still queued after 3 s = the watcher probably isn't running (the page shows a hint)
   const driverIdle = run?.status === "queued" && queuedSince !== null && Date.now() - queuedSince > 3000;
 
+  // ---- layout: header with actions, then the tools panel, the plane and the side panel
   return (
     <div className="sim">
       <header className="sim-header">

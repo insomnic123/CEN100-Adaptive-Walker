@@ -1,5 +1,6 @@
 import type { Course } from "./types";
 
+// true for a real, finite number
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 
 /** Shape check for courses arriving at the API (the editor is trusted, but files can be hand-edited). */

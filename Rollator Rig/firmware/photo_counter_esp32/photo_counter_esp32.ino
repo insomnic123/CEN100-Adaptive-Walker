@@ -3,19 +3,15 @@
 // Each wheel has 4 holes. An LED on the back (inner side) of the wheel shines through the
 // holes onto a photoresistor on the front (outer side). Every hole that passes = one count.
 //
-// Wiring (per wheel); the pins switch with the board picked in the IDE:
-//   3V3 -> photoresistor -> sensor pin; 10k from that pin -> GND.
-//     ESP32 Dev Module:    GPIO 34 (left) / GPIO 35 (right)
-//     ESP32-C3 (SuperMini): GPIO 0 (left)  / GPIO 1 (right)
-//     ESP32-S3:            GPIO 1 (left)  / GPIO 2 (right)
+// Wiring (per wheel):
+//   3V3 -> photoresistor -> GPIO 34 (left) / GPIO 35 (right); 10k from that pin -> GND.
 //   5 V (VIN / 5V pin) -> 220 ohm -> LED long leg; LED short leg -> GND. (Always on.)
 //   Put the photoresistor in a ~2 cm cardboard/paper tube so room light can't reach it.
 //
 // Prints "H,<ms>,<left_count>,<right_count>,<left_edge_ms>,<right_edge_ms>" every 100 ms at
 // 115200 baud; *_edge_ms is when that wheel's latest hole passed (calibration times holes).
 // Used by: python rig_driver.py calibrate --port <Arduino port> --esp-port <ESP32 port>
-// Board: ESP32 Dev Module, ESP32C3 Dev Module (SuperMini) or ESP32S3. No libraries needed.
-// On a C3/S3 SuperMini, also set Tools > USB CDC On Boot > Enabled, or nothing prints over USB.
+// Board: ESP32 Dev Module. No libraries needed.
 //
 // The threshold adapts by itself: it counts a hole when the light rises past 60 % of the way
 // from dark to light (and resets below 40 %). After every notch it re-learns "dark" and "light"
@@ -24,8 +20,10 @@
 // Set SHOW_LEVELS = true to also print "L,<left>,<right>,<left_thr>,<right_thr>" lines
 // while setting up (calibration ignores them).
 
+// ---------------------------------------------------------------- pins and settings
+// (the C3/S3 branches only apply if a different ESP32 board is picked in the IDE)
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
-const int PIN_L = 0;                // ADC1 pins: these still work alongside Wi-Fi later
+const int PIN_L = 0;
 const int PIN_R = 1;
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
 const int PIN_L = 1;
@@ -44,6 +42,8 @@ const int MIN_RANGE = 40;           // need at least this much light/dark differ
 const float DECAY = 0.002f;         // how fast old min/max readings fade (~1 count/s), so a slow
                                     // wheel keeps its range between notches
 
+// ---------------------------------------------------------------- one wheel's hole counter
+// sample() reads the light level and counts a hole each time it goes from dark to light.
 struct Wheel {
   int pin;
   float lo = 4095, hi = 0;          // dark / light levels the thresholds sit between
@@ -85,6 +85,8 @@ struct Wheel {
 
 Wheel left, right;
 
+// ---------------------------------------------------------------- setup / loop
+// 12-bit readings (0-4095) from the two photoresistor pins.
 void setup() {
   Serial.begin(115200);
   analogReadResolution(12);
@@ -94,6 +96,7 @@ void setup() {
   right.pin = PIN_R;
 }
 
+// Samples both wheels every 2 ms and prints the H line every 100 ms.
 void loop() {
   static uint32_t nextSample = 0, nextReport = 0;
   uint32_t us = micros();

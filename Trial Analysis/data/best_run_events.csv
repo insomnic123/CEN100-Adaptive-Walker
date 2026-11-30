@@ -1,0 +1,6 @@
+run,type,label,status,severity_or_level,truth_t_s,truth_t1_s,detected_t_s,timing_ms,course_pct,measured_pct,crack_size_correct,note
+run-12,crack,Large crack,found,large,38.84,,38.91,70,,,1,
+run-12,curb,Curb (high),found,high,48.82,,48.54,-280,,,,
+run-12,rough,Rough (light),found,light,27.02,34.52,26.75,-270,,,,
+run-12,crack,Large crack,found,large,64.04,,64.16,120,,,1,
+run-12,curb,Curb (high),found,high,78.36,,77.94,-420,,,,

@@ -10,6 +10,7 @@ const DATA = path.join(path.resolve(process.cwd(), ".."), "data");
 const DECK_PATH = path.join(DATA, "deck.json");
 const CAL_PATH = path.join(DATA, "calibration.json");
 
+// one wheel's calibration table: [pulse offset us, turns/s] rows
 type Side = { table: [number, number][] };
 
 export async function GET() {
@@ -24,6 +25,7 @@ export async function GET() {
   } catch {
     /* no file yet: untrimmed */
   }
+  // top speed = the slower wheel's fastest; min = the slowest speed both wheels hold smoothly
   try {
     const cal = JSON.parse(fs.readFileSync(CAL_PATH, "utf8")) as { measured?: boolean; left: Side; right: Side };
     if (cal.measured) {
