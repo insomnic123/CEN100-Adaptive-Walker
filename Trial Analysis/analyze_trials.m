@@ -1,22 +1,39 @@
-%% ANALYZE_TRIALS  Statistics and figures for the rollator rig trials.
+%% ANALYZE_TRIALS
+% Trial analysis for the G29-Walker rig. Reads the CSV datasheets in data/
+% (exported from the rig's run folders by export_trials.py), removes runs that
+% failed for system reasons, and works out how well the sensor kit detected the
+% obstacles. Prints a report, and saves tables to results/ and figures to figures/.
 %
-%  Reads the datasheets in data/ (made by export_trials.py from the rig's run folders),
-%  applies the exclusion rules below, and reports:
-%    1. detection performance (recall, precision, F1, 95% Wilson intervals) for
-%       A every run, B excluding system failures, C B without hardware-fault runs
-%    2. runs used to tune the detection rules vs unseen runs
-%    3. performance by obstacle type (timing, crack size, slope grade)
-%    4. the best runs
-%    5. data integrity and repeatability of the self-calibration
-%    6. distance error (a rig limitation, not a sensing one)
-%  Tables go to results/, figures (PNG) to figures/, and a text report to results/report.txt.
+%   Recall    = obstacles found / obstacles on the course
+%   Precision = obstacles found / (obstacles found + false alarms)
+%   F1        = 2 * recall * precision / (recall + precision)
 %
-%  Runs on MATLAB Online or desktop MATLAB R2020a or newer, with no toolboxes.
-%  Upload this whole folder to MATLAB Drive, open this file and press Run.
+% Uses only base MATLAB (R2020a or newer), so it runs on MATLAB Online.
 
 clear; clc; close all;
-here = fileparts(mfilename('fullpath'));
-if isempty(here), here = pwd; end
+% MATLAB Online sometimes runs a script from a temporary copy, so the script's
+% own folder may not hold the data. Check the likely places for data/runs_summary.csv.
+here = '';
+cands = {fileparts(mfilename('fullpath')), pwd, fullfile(userpath, 'Trial Analysis'), ...
+         fullfile(getenv('HOME'), 'MATLAB Drive', 'Trial Analysis')};
+for i = 1:numel(cands)
+    if ~isempty(cands{i}) && isfile(fullfile(cands{i}, 'data', 'runs_summary.csv'))
+        here = cands{i};
+        break
+    end
+end
+if isempty(here)
+    % not found yet: search all of MATLAB Drive
+    hits = dir(fullfile(userpath, '**', 'data', 'runs_summary.csv'));
+    if ~isempty(hits)
+        here = fileparts(hits(1).folder);
+    end
+end
+if isempty(here)
+    error(['Can''t find data/runs_summary.csv. Upload the whole Trial Analysis folder (with its data ' ...
+           'folder) to MATLAB Drive, open that folder in the Files panel so it is the current folder, then run again.']);
+end
+% results/ and figures/ are created next to data/ if they don't exist yet
 dataDir = fullfile(here, 'data');
 resDir  = fullfile(here, 'results');
 figDir  = fullfile(here, 'figures');
@@ -24,15 +41,25 @@ if ~exist(resDir, 'dir'), mkdir(resDir); end
 if ~exist(figDir, 'dir'), mkdir(figDir); end
 reportFile = fullfile(resDir, 'report.txt');
 if exist(reportFile, 'file'), delete(reportFile); end
-diary(reportFile);
+diary(reportFile);   % copies everything printed below into results/report.txt
 
-%% Settings: exclusion rules (decided by cause, not by score)
-MIN_IMU_SAMPLES     = 400;      % fewer = the sensor kit recorded nothing usable
-MIN_PLAYED_PCT      = 99.9;     % less = the run was interrupted (watcher crash, abort)
-HARDWARE_FAULT_RUNS = "run-7";  % runs with a known mechanical fault (deck sat crooked)
-Z = 1.96;                       % 95% confidence intervals
+%% Settings: exclusion rules
+% A run is excluded only when something outside the detector went wrong: the kit
+% recorded nothing, or the run was cut short. Run 7 (crooked deck) is only left out
+% of set C, to show how much one faulty run changes the result.
+MIN_IMU_SAMPLES     = 400;      % 400 samples = 2 s at 200 Hz; fewer means the kit didn't record
+MIN_PLAYED_PCT      = 99.9;     % less than this means the run stopped early
+HARDWARE_FAULT_RUNS = "run-7";  % deck was mounted crooked during this run
+Z = 1.96;                       % z-score for a 95% confidence interval
 
 %% Load the datasheets
+%   runs_summary.csv     one row per run
+%   objects.csv          one row per obstacle, with its result (found, missed, ...)
+%   false_alarms.csv     detections that matched no obstacle
+%   traces.csv           tilt, shaking and heading at 10 Hz for every run
+%   best_run_imu.csv     raw IMU samples from the best run
+%   best_run_events.csv  the obstacles in the best run
+% 'TextType','string' reads text columns as strings so they can be compared with ==
 runs = readtable(fullfile(dataDir, 'runs_summary.csv'), 'TextType', 'string');
 objs = readtable(fullfile(dataDir, 'objects.csv'), 'TextType', 'string');
 fas  = readtable(fullfile(dataDir, 'false_alarms.csv'), 'TextType', 'string');
@@ -40,20 +67,24 @@ tr   = readtable(fullfile(dataDir, 'traces.csv'), 'TextType', 'string');
 imu  = readtable(fullfile(dataDir, 'best_run_imu.csv'));
 ev   = readtable(fullfile(dataDir, 'best_run_events.csv'), 'TextType', 'string');
 
-% runs without sensor data have blank scores: they count as all missed, no detections
+% Runs with no sensor data have empty (NaN) scores. Setting them to 0 makes those
+% runs count every obstacle as missed.
 for v = ["found", "false_alarms", "wrong_type"]
     x = runs.(char(v)); x(isnan(x)) = 0; runs.(char(v)) = x;
 end
 
 %% Apply the exclusion rules
+% Each mask is true/false per run
 noData      = runs.imu_samples < MIN_IMU_SAMPLES | runs.analysis_ok == 0;
 interrupted = ~noData & runs.played_pct < MIN_PLAYED_PCT;
 hwFault     = ismember(runs.run, HARDWARE_FAULT_RUNS);
+% Label each excluded run with its reason, for the printed table
 runs.exclusion = repmat("", height(runs), 1);
 runs.exclusion(noData)      = "no sensor data recorded";
 runs.exclusion(interrupted) = "run interrupted (software fault)";
 runs.exclusion(hwFault & ~noData & ~interrupted) = "hardware fault (sensitivity set C only)";
 
+% The three sets compared throughout: A = all runs, B = no system failures, C = B without run 7
 setA = true(height(runs), 1);
 setB = ~noData & ~interrupted;
 setC = setB & ~hwFault;
@@ -65,6 +96,8 @@ ex = runs(runs.exclusion ~= "", {'run', 'played_pct', 'imu_samples', 'exclusion'
 disp(ex);
 
 %% 1. Detection performance for sets A, B and C
+% detectionStats (bottom of the file) totals each set and returns recall,
+% precision, F1 and their confidence intervals as one table row.
 names = ["A: every run", "B: excluding system failures", "C: B without hardware faults"];
 masks = {setA, setB, setC};
 S = table();
@@ -85,6 +118,8 @@ end
 writetable(S, fullfile(resDir, 'performance_by_set.csv'));
 
 %% 2. Tuning runs vs unseen runs (set B)
+% The detector's thresholds were adjusted using the tuning runs. If the unseen
+% runs score about the same, the thresholds weren't just fitted to those runs.
 T2 = table();
 grp = {setB & runs.used_for_tuning == 1, setB & runs.used_for_tuning == 0};
 gname = ["runs used for tuning", "unseen runs (held out)"];
@@ -102,9 +137,11 @@ end
 writetable(T2, fullfile(resDir, 'tuning_vs_unseen.csv'));
 
 %% 3. By obstacle type (set B)
-ob = objs(ismember(objs.run, runs.run(setB)), :);
+ob = objs(ismember(objs.run, runs.run(setB)), :);   % obstacles from set B runs only
 types = ["crack", "curb", "rough", "slope", "cross"];
 P = table();
+% For each type: how many were tested and found, and the timing error of the found ones.
+% Cross-slopes are 'not tested' (no roll servo), so they don't count against recall.
 for t = types
     o = ob(ob.type == t, :);
     tested = o.status ~= "not tested";
@@ -133,8 +170,10 @@ for i = 1:height(P)
 end
 writetable(P, fullfile(resDir, 'performance_by_type.csv'));
 
+% Crack size: was each found crack called small/large correctly?
 cr = ob(ob.type == "crack" & ob.status == "found", :);
 fprintf('Crack size (small/large) correct: %d of %d found cracks\n', sum(cr.crack_size_correct == 1), height(cr));
+% Slope grade: measured vs programmed, and whether the direction (up/down) was right
 sl = ob(ob.type == "slope" & ob.status == "found" & ~isnan(ob.measured_pct), :);
 if ~isempty(sl)
     fprintf(['Slope grade: course %s%% -> measured mean %.1f%% (range %.1f-%.1f%%), ' ...
@@ -142,6 +181,7 @@ if ~isempty(sl)
         strjoin(string(unique(sl.course_pct))', '/'), mean(sl.measured_pct), min(sl.measured_pct), max(sl.measured_pct), ...
         mean(sl.measured_pct ./ sl.course_pct), sum(sign(sl.measured_pct) == sign(sl.course_pct)), height(sl));
 end
+% Count set B false alarms by type
 fb = fas(ismember(fas.run, runs.run(setB)), :);
 if ~isempty(fb)
     [k, ~, idx] = unique(fb.kind);
@@ -154,6 +194,8 @@ end
 R = runs(setB, {'run', 'course', 'used_for_tuning', 'time_scale', 'objects_tested', 'found', ...
                 'false_alarms', 'not_tested', 'mean_abs_timing_ms', 'distance_err_pct'});
 R.recall = R.found ./ R.objects_tested;
+% Rank: highest recall, then fewest false alarms, then smallest timing error.
+% fillNaN sends runs with no timing data to the bottom.
 key = [-R.recall, R.false_alarms, fillNaN(R.mean_abs_timing_ms, 1e9)];
 [~, order] = sortrows(key);
 R = R(order, :);
@@ -163,6 +205,8 @@ fprintf('Best five: %s\n', strjoin(R.run(1:min(5, height(R)))', ', '));
 writetable(R, fullfile(resDir, 'runs_ranked.csv'));
 
 %% 5. Data integrity and repeatability (set B)
+% Checks on the recording itself (dropped samples, gaps), and on the kit's
+% self-calibration, which should come out about the same on every run.
 B = runs(setB, :);
 fprintf('\n5. DATA INTEGRITY AND REPEATABILITY (set B)\n');
 fprintf('IMU samples recorded: %d over %d runs; received %.2f-%.2f%% of expected; largest gap %d ms (5 ms expected); rate %.1f-%.1f Hz\n', ...
@@ -174,18 +218,21 @@ fprintf('Gyro noise at rest:                median %.2f deg/s (range %.2f-%.2f)\
     min(B.gyro_noise_dps), max(B.gyro_noise_dps));
 fprintf('Sync flick size felt:              %.1f +/- %.1f deg (10 deg commanded)\n', mean(B.sync_flick_deg), std(B.sync_flick_deg));
 
-%% 6. Distance (rig limitation: open-loop wheel servos)
+%% 6. Distance
+% How far the wheels turned compared with the course length (negative = short)
 q = quartiles(B.distance_err_pct);
 fprintf('\n6. DISTANCE: wheels turned %.1f%% vs the course on median (quartiles %.1f%% to %.1f%%, range %.1f%% to %.1f%%)\n', ...
     q(2), q(1), q(3), min(B.distance_err_pct), max(B.distance_err_pct));
 fprintf('   The notch counts track the real wheel motion; the error is the servos driving short.\n');
-diary off;
+diary off;   % stop writing to report.txt
 
 %% Figures
+% Colours used across the figures (RGB, 0 to 1)
 col.A = [0.55 0.55 0.55]; col.B = [0.15 0.45 0.75]; col.C = [0.10 0.60 0.40];
 col.tune = [0.85 0.55 0.15]; col.unseen = [0.15 0.45 0.75];
 
-% F1: recall and precision with 95% intervals, sets A/B/C
+% Figure 1: recall and precision for sets A, B and C. errorbar takes the distance
+% from each bar's top down to the CI's low end (lo) and up to its high end (hi).
 f = figure('Color', 'w', 'Position', [100 100 760 420]);
 vals = [S.recall S.precision] * 100;
 lo = [S.recall - S.recall_lo, S.precision - S.precision_lo] * 100;
@@ -203,7 +250,8 @@ ylim([0 110]); ylabel('%'); legend(["Recall (obstacles found)", "Precision (dete
 title('Detection performance with 95% confidence intervals'); box off
 saveFig(f, figDir, 'fig1_performance_by_set');
 
-% F2: per-run recall and false alarms, tuning vs unseen
+% Figure 2: recall per run (bars, left axis) and false alarms (diamonds, right axis).
+% Orange bars are tuning runs, blue bars are unseen runs.
 f = figure('Color', 'w', 'Position', [100 100 900 420]);
 Rr = runs(setB, :); [~, o] = sort(Rr.run); Rr = Rr(o, :);
 x = categorical(Rr.run, Rr.run);
@@ -222,7 +270,9 @@ title('Per run: recall (bars; orange = used for tuning, blue = unseen) and false
 box off
 saveFig(f, figDir, 'fig2_per_run');
 
-% F3: timing error by obstacle type
+% Figure 3: timing error of every found obstacle, grouped by type. 1 ms is added so a
+% perfect 0 ms can go on the log scale. rng(1) fixes the random sideways jitter of the
+% dots so the figure is the same every time.
 f = figure('Color', 'w', 'Position', [100 100 760 420]);
 fo = ob(ob.status == "found" & ~isnan(ob.timing_ms), :);
 typeOrder = ["crack", "curb", "rough", "slope"];
@@ -238,7 +288,7 @@ set(gca, 'YScale', 'log'); ylabel('|Timing error| + 1 (ms, log scale)');
 title('How early or late each obstacle was felt (set B)'); box off
 saveFig(f, figDir, 'fig3_timing_by_type');
 
-% F4: slope grade measured vs commanded
+% Figure 4: measured vs programmed slope grade; points on the dashed line are exact
 if ~isempty(sl)
     f = figure('Color', 'w', 'Position', [100 100 520 460]);
     scatter(sl.course_pct, sl.measured_pct, 50, col.B, 'filled'); hold on
@@ -250,14 +300,15 @@ if ~isempty(sl)
     saveFig(f, figDir, 'fig4_slope_grade');
 end
 
-% F5: repeatability of the self-calibration
+% Figure 5: clock correction and yaw-axis lean for each run, with mean and +/-1 SD
 f = figure('Color', 'w', 'Position', [100 100 900 380]);
 tiledlayout(1, 2, 'TileSpacing', 'compact');
 nexttile; plotRepeat(B.run, B.sync_offset_ms, 'Clock correction at sync jolt (ms)', col.B);
 nexttile; plotRepeat(B.run, B.yaw_axis_lean_deg, 'Estimated yaw-axis lean (deg)', col.C);
 saveFig(f, figDir, 'fig5_repeatability');
 
-% F6: best run, tilt and shaking felt vs the course
+% Figure 6: tilt (top) and shaking (bottom) during the best run. Rough patches and
+% slopes are shaded; cracks and curbs are vertical lines at their programmed times.
 bestRun = R.run(1);
 tb = tr(tr.run == bestRun, :);
 f = figure('Color', 'w', 'Position', [100 100 1000 460]);
@@ -272,7 +323,8 @@ plot(tb.t_s, tb.shake_dps, 'Color', [0.6 0.4 0.1], 'LineWidth', 1);
 ylabel('Shaking (deg/s)'); xlabel('Run time (s)'); box off
 saveFig(f, figDir, 'fig6_best_run_traces');
 
-% F7: the sync jolt in the raw IMU data
+% Figure 7: raw gyro magnitude, sqrt(gx^2 + gy^2 + gz^2), from 4.5 to 5.6 s.
+% After clock correction the spike should start at the red line (5 s).
 f = figure('Color', 'w', 'Position', [100 100 760 380]);
 w = imu.t_s >= 4.5 & imu.t_s <= 5.6;
 gmag = sqrt(imu.gx_dps.^2 + imu.gy_dps.^2 + imu.gz_dps.^2);
@@ -282,7 +334,7 @@ xlabel('Run time (s)'); ylabel('Gyro magnitude (deg/s)');
 title(sprintf('Raw IMU at the sync jolt (%s, 200 Hz)', bestRun)); box off
 saveFig(f, figDir, 'fig7_sync_jolt_raw');
 
-% F8: distance error per run (rig limitation)
+% Figure 8: distance error per run
 f = figure('Color', 'w', 'Position', [100 100 900 380]);
 bar(categorical(B.run, B.run), B.distance_err_pct, 'FaceColor', [0.6 0.6 0.6]);
 ylabel('Wheels turned vs course (%)'); yline(0, 'k-');
@@ -291,9 +343,11 @@ saveFig(f, figDir, 'fig8_distance_error');
 
 fprintf('\nDone. Report: results/report.txt; tables: results/*.csv; figures: figures/*.png\n');
 
-%% ---------------------------------------------------------------- local functions
+%% Local functions (MATLAB requires these at the end of a script)
 function s = detectionStats(runs, mask, z)
-% Recall = found / objects the rig could produce; precision = found / (found + false alarms).
+% Totals the runs selected by mask and returns their statistics as a struct.
+% objects_on_course is used as the denominator, so runs with no data still
+% count their obstacles as missed.
 tested = runs.objects_on_course(mask);
 found = runs.found(mask);
 fa = runs.false_alarms(mask);
@@ -313,10 +367,12 @@ s.per_run_recall_median = median(perRun);
 s.perfect_runs = sum(found == tested & fa == 0 & tested > 0);
 end
 
+% Replace NaN values with v
 function x = fillNaN(x, v)
 x(isnan(x)) = v;
 end
 
+% median, mean and max that return NaN when there's no data
 function m = medianOrNaN(x)
 if isempty(x), m = NaN; else, m = median(x); end
 end
@@ -330,7 +386,8 @@ if isempty(x), m = NaN; else, m = max(x); end
 end
 
 function q = quartiles(x)
-% 25th/50th/75th percentiles by linear interpolation (no toolbox needed)
+% 25th, 50th and 75th percentiles. prctile needs the Statistics Toolbox, so this
+% sorts the values and interpolates between the two nearest ones instead.
 x = sort(x(~isnan(x)));
 n = numel(x);
 q = zeros(1, 3);
@@ -342,6 +399,7 @@ for i = 1:3
 end
 end
 
+% One dot per run, solid line at the mean, dotted lines at +/-1 SD
 function plotRepeat(names, v, label, c)
 x = categorical(names, names);
 plot(x, v, 'o', 'MarkerFaceColor', c, 'MarkerEdgeColor', c); hold on
@@ -350,6 +408,8 @@ yline(m, '-', sprintf('mean %.1f', m)); yline(m + sd, ':'); yline(m - sd, ':');
 ylabel(label); title(sprintf('%s: %.1f \\pm %.1f', label, m, sd), 'FontWeight', 'normal'); box off
 end
 
+% Draws the course's obstacles: zones (they have an end time) as shaded boxes,
+% cracks and curbs as vertical lines
 function shadeEvents(ev, yl)
 colors = struct('crack', [0.95 0.55 0.2], 'curb', [0.9 0.3 0.3], 'slope', [0.4 0.75 0.85], ...
                 'rough', [0.75 0.6 0.3], 'cross', [0.6 0.5 0.8]);
@@ -365,6 +425,7 @@ end
 ylim(yl);
 end
 
+% Save a figure as a 150 dpi PNG in figures/
 function saveFig(f, figDir, name)
 exportgraphics(f, fullfile(figDir, [name '.png']), 'Resolution', 150);
 end
