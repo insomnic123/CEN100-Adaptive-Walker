@@ -1,6 +1,6 @@
 # G29-Walker: a sensor kit that maps hidden sidewalk barriers
 
-*This project was created for TMU's CEN100 Course.*
+*This project was created for TMU's CEN100 Course. See the final report [here](https://docs.google.com/document/d/1Ziyh3GYyBM4tKl0TYh-W7T0BfzH4tyyhYW0JAYITON8/edit?usp=sharing)*
 
 ---
 ### A Brief Preamble on AI & It's Uses
